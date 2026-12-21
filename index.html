@@ -96,9 +96,167 @@
   </div>
 
   <script>
+    // Версия из manifest.json
     fetch('manifest.json').then(r => r.json())
       .then(m => document.getElementById('version').textContent = m.version || '—')
       .catch(() => {});
+
+    // ------------------------------------------------------------------
+    // Локализация внутренних подсказок esp-web-tools (Shadow DOM)
+    // ------------------------------------------------------------------
+    (function localizeEspWebTools() {
+      const EXACT = {
+        // Диалог подключения
+        "Connect to ESP": "Подключение к ESP",
+        "Select the serial port to use to connect to your ESP device.":
+          "Выберите последовательный порт для подключения к устройству ESP.",
+        "Select port": "Выбрать порт",
+        "Choose a serial port": "Выберите последовательный порт",
+
+        // Кнопки
+        "Close": "Закрыть",
+        "Cancel": "Отмена",
+        "Next": "Далее",
+        "Install": "Установить",
+        "Retry": "Повторить",
+        "Skip": "Пропустить",
+        "Skip install": "Пропустить установку",
+        "Erase device": "Стереть устройство",
+        "Show logs": "Показать логи",
+        "Hide logs": "Скрыть логи",
+        "Download logs": "Скачать логи",
+        "Logs & Console": "Логи и консоль",
+
+        // Подсказки установки
+        "Erase device before installing?": "Стереть устройство перед установкой?",
+        "New install": "Новая установка",
+        "Prepare for installation": "Подготовка к установке",
+
+        // Прогресс
+        "Preparing...": "Подготовка...",
+        "Connecting...": "Подключение...",
+        "Downloading...": "Загрузка...",
+        "Erasing...": "Очистка...",
+        "Installing...": "Установка...",
+        "Writing...": "Запись...",
+        "Verifying...": "Проверка...",
+        "Finished!": "Готово!",
+        "Connected to device": "Устройство подключено",
+        "Disconnected": "Отключено",
+
+        // Ошибки
+        "Installation failed": "Ошибка установки",
+        "Failed to connect": "Не удалось подключиться",
+        "Failed to connect to ESP": "Не удалось подключиться к ESP",
+        "Device disconnected": "Устройство отключено",
+        "The device was disconnected during installation.":
+          "Устройство отключено во время установки.",
+        "Please reconnect the device and try again.":
+          "Подключите устройство снова и повторите попытку.",
+        "Failed to fetch manifest": "Не удалось загрузить manifest",
+        "Invalid manifest": "Некорректный manifest",
+      };
+
+      // Шаблоны с параметрами
+      const PATTERNS = [
+        [/^Install (.+)\?$/, "Установить $1?"],
+        [/^Install (.+)$/, "Установить $1"],
+        [/^Erase (.+)\?$/, "Стереть $1?"],
+      ];
+
+      function translate(raw) {
+        const trimmed = raw.trim();
+        if (!trimmed) return null;
+
+        if (EXACT[trimmed]) {
+          return raw.replace(trimmed, EXACT[trimmed]);
+        }
+        for (const [re, repl] of PATTERNS) {
+          if (re.test(trimmed)) {
+            return raw.replace(trimmed, trimmed.replace(re, repl));
+          }
+        }
+        return null;
+      }
+
+      let applying = false;
+
+      function walk(root) {
+        // Текстовые узлы
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        let node;
+        const textNodes = [];
+        while ((node = walker.nextNode())) textNodes.push(node);
+
+        for (const tn of textNodes) {
+          const translated = translate(tn.nodeValue);
+          if (translated !== null) tn.nodeValue = translated;
+        }
+
+        // Атрибуты (title, aria-label, placeholder)
+        const attrs = ["title", "aria-label", "placeholder"];
+        for (const el of root.querySelectorAll ? root.querySelectorAll("*") : []) {
+          for (const a of attrs) {
+            if (el.hasAttribute && el.hasAttribute(a)) {
+              const v = el.getAttribute(a);
+              const translated = translate(v);
+              if (translated !== null) el.setAttribute(a, translated);
+            }
+          }
+        }
+
+        // Рекурсия в открытые shadow-root
+        const all = root.querySelectorAll ? root.querySelectorAll("*") : [];
+        for (const el of all) {
+          if (el.shadowRoot) {
+            watchRoot(el.shadowRoot);
+            walk(el.shadowRoot);
+          }
+        }
+      }
+
+      const observed = new WeakSet();
+
+      function watchRoot(root) {
+        if (observed.has(root)) return;
+        observed.add(root);
+        const obs = new MutationObserver(() => {
+          if (applying) return;
+          applying = true;
+          try { walk(root); } finally { applying = false; }
+        });
+        obs.observe(root, {
+          childList: true,
+          subtree: true,
+          characterData: true,
+          attributes: true,
+          attributeFilter: ["title", "aria-label", "placeholder"]
+        });
+      }
+
+      function boot() {
+        applying = true;
+        try {
+          watchRoot(document.documentElement);
+          walk(document.documentElement);
+        } finally {
+          applying = false;
+        }
+      }
+
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", boot);
+      } else {
+        boot();
+      }
+
+      // esp-web-tools создаёт элементы динамически — периодически добираем новые shadow-root
+      setInterval(() => {
+        if (applying) return;
+        applying = true;
+        try { walk(document.documentElement); } finally { applying = false; }
+      }, 500);
+    })();
   </script>
 </body>
 </html>
